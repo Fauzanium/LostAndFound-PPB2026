@@ -1,4 +1,9 @@
+import 'dart:io';
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../models/report_model.dart';
 import '../widgets/image_picker_box.dart';
 
@@ -42,6 +47,8 @@ class _AddEditReportPageState extends State<AddEditReportPage> {
   late String _selectedCategory;
   late DateTime _selectedDate;
   ImageProvider? _pickedImage;
+  XFile? _pickedFile;
+  bool _isSaving = false;
 
   bool get _isEditMode => widget.initialReport != null;
 
@@ -101,19 +108,49 @@ class _AddEditReportPageState extends State<AddEditReportPage> {
     }
   }
 
-  void _pickImage() {
-    // Integrasikan dengan package image_picker sesuai kebutuhan proyek.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Pilih foto barang dari galeri atau kamera')),
+  Future<void> _pickImage() async {
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 80,
     );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _pickedFile = picked;
+      _pickedImage = FileImage(File(picked.path));
+    });
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
+    setState(() => _isSaving = true);
     final existing = widget.initialReport;
+    final reportId = existing?.id ?? 'LF-${DateTime.now().millisecondsSinceEpoch}';
+    String? imageUrl = _pickedImage == null ? null : existing?.imageUrl;
+
+    if (_pickedFile != null) {
+      if (Firebase.apps.isNotEmpty) {
+        try {
+          final ref = FirebaseStorage.instance.ref('reports/$reportId.jpg');
+          await ref.putFile(File(_pickedFile!.path));
+          imageUrl = await ref.getDownloadURL();
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Gagal mengunggah foto: $e')),
+            );
+            setState(() => _isSaving = false);
+          }
+          return;
+        }
+      } else {
+        imageUrl = _pickedFile!.path;
+      }
+    }
+
+    if (!mounted) return;
     final report = ItemReport(
-      id: existing?.id ?? 'LF-${DateTime.now().millisecondsSinceEpoch}',
+      id: reportId,
       title: _nameCtrl.text.trim(),
       category: _selectedCategory,
       location: _locationCtrl.text.trim(),
@@ -125,9 +162,10 @@ class _AddEditReportPageState extends State<AddEditReportPage> {
       reporterName: existing?.reporterName ?? widget.activeUser.name,
       reporterNim: existing?.reporterNim ?? widget.activeUser.nim,
       reporterWhatsapp: _waCtrl.text.trim(),
-      imageUrl: existing?.imageUrl,
+      imageUrl: imageUrl,
     );
 
+    setState(() => _isSaving = false);
     widget.onSave(report);
   }
 
@@ -273,8 +311,14 @@ class _AddEditReportPageState extends State<AddEditReportPage> {
             ),
             const SizedBox(height: 24),
             ElevatedButton(
-              onPressed: _submit,
-              child: const Text('Simpan Laporan'),
+              onPressed: _isSaving ? null : _submit,
+              child: _isSaving
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Simpan Laporan'),
             ),
             const SizedBox(height: 16),
           ],

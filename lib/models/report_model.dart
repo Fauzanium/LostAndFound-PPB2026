@@ -26,11 +26,6 @@ class UserAccount {
   });
 
   String get initial => name.isNotEmpty ? name[0].toUpperCase() : '?';
-
-  static const List<UserAccount> quickAccounts = [
-    UserAccount(name: 'Andi', nim: '5053251004', whatsapp: '081234567890'),
-    UserAccount(name: 'Sinta', nim: '5053251044', whatsapp: '081298765432'),
-  ];
 }
 
 class ItemReport {

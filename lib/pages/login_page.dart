@@ -1,17 +1,23 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import '../models/report_model.dart';
 import '../theme/app_theme.dart';
+import 'register_page.dart';
 
 class LoginPage extends StatefulWidget {
   final ValueChanged<UserAccount> onLogin;
   final VoidCallback onToggleTheme;
   final bool isDarkMode;
+  final String? firebaseError;
 
   const LoginPage({
     super.key,
     required this.onLogin,
     required this.onToggleTheme,
     required this.isDarkMode,
+    this.firebaseError,
   });
 
   @override
@@ -20,38 +26,127 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
-  final _nameCtrl = TextEditingController();
   final _nimCtrl = TextEditingController();
-  final _waCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  bool _obscurePassword = true;
+  bool _isLoading = false;
+
+  bool get _isFirebaseReady =>
+      widget.firebaseError == null && Firebase.apps.isNotEmpty;
 
   @override
   void dispose() {
-    _nameCtrl.dispose();
     _nimCtrl.dispose();
-    _waCtrl.dispose();
+    _passwordCtrl.dispose();
     super.dispose();
   }
 
-  void _fillQuickAccount(UserAccount account) {
-    _nameCtrl.text = account.name;
-    _nimCtrl.text = account.nim;
-    _waCtrl.text = account.whatsapp;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Data akun ${account.name} terisi otomatis. Ketuk "Masuk ke Aplikasi".',
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() => _isLoading = true);
+    final nim = _nimCtrl.text.trim();
+    final password = _passwordCtrl.text;
+
+    if (_isFirebaseReady) {
+      try {
+        final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: '$nim@lostandfound.ac.id',
+          password: password,
+        );
+        final user = cred.user;
+        String name = user?.displayName ?? 'Mahasiswa ($nim)';
+        String wa = '-';
+
+        if (user != null) {
+          try {
+            final doc = await FirebaseFirestore.instance
+                .collection('users')
+                .doc(user.uid)
+                .get();
+            final data = doc.data();
+            if (data != null) {
+              name = (data['name'] as String?) ?? name;
+              wa = (data['whatsapp'] as String?) ?? wa;
+            }
+          } catch (_) {}
+        }
+
+        if (!mounted) return;
+        widget.onLogin(UserAccount(name: name, nim: nim, whatsapp: wa));
+        return;
+      } on FirebaseAuthException catch (e) {
+        if (!mounted) return;
+        if (e.code == 'configuration-not-found' ||
+            e.code == 'no-app' ||
+            e.code == 'operation-not-allowed') {
+          _fallbackLocalLogin(
+            nim: nim,
+            reason:
+                'Firebase error (${e.code}). Mengakses aplikasi dengan Mode Database Lokal.',
+          );
+          return;
+        }
+        final msg = switch (e.code) {
+          'user-not-found' || 'invalid-credential' => 'NIM atau password salah.',
+          'wrong-password' => 'Password salah.',
+          _ => e.message ?? 'Gagal masuk.',
+        };
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      } catch (e) {
+        if (!mounted) return;
+        _fallbackLocalLogin(
+          nim: nim,
+          reason: 'Firebase tidak merespons ($e). Menggunakan Database Lokal.',
+        );
+        return;
+      } finally {
+        if (mounted) setState(() => _isLoading = false);
+      }
+    } else {
+      _fallbackLocalLogin(
+        nim: nim,
+        reason:
+            'Firebase tidak terhubung / Configuration Not Found. Menggunakan Database Lokal.',
+      );
+    }
+  }
+
+  void _fallbackLocalLogin({required String nim, required String reason}) {
+    if (mounted) {
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.info_outline, color: Colors.white, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  reason,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+          duration: const Duration(seconds: 4),
+          backgroundColor: Colors.orange.shade800,
         ),
+      );
+    }
+    widget.onLogin(
+      UserAccount(
+        name: 'Mahasiswa ($nim)',
+        nim: nim,
+        whatsapp: '081234567890',
       ),
     );
   }
 
-  void _submit() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-    widget.onLogin(
-      UserAccount(
-        name: _nameCtrl.text.trim(),
-        nim: _nimCtrl.text.trim(),
-        whatsapp: _waCtrl.text.trim(),
+  void _openRegister() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RegisterPage(onRegisterSuccess: widget.onLogin),
       ),
     );
   }
@@ -114,7 +209,12 @@ class _LoginPageState extends State<LoginPage> {
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 12),
+                    _FirebaseStatusBanner(
+                      isReady: _isFirebaseReady,
+                      error: widget.firebaseError,
+                    ),
+                    const SizedBox(height: 16),
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -124,24 +224,10 @@ class _LoginPageState extends State<LoginPage> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Text(
-                                'Masuk sebagai Mahasiswa',
+                                'Masuk dengan NIM',
                                 style: theme.textTheme.titleMedium,
                               ),
                               const SizedBox(height: 16),
-                              Text('Nama Lengkap', style: theme.textTheme.labelMedium),
-                              const SizedBox(height: 4),
-                              TextFormField(
-                                controller: _nameCtrl,
-                                textInputAction: TextInputAction.next,
-                                decoration: const InputDecoration(
-                                  hintText: 'Contoh: Andi',
-                                  prefixIcon: Icon(Icons.person_outline, size: 20),
-                                ),
-                                validator: (v) => (v == null || v.trim().isEmpty)
-                                    ? 'Nama lengkap wajib diisi'
-                                    : null,
-                              ),
-                              const SizedBox(height: 12),
                               Text('NIM / ID Mahasiswa',
                                   style: theme.textTheme.labelMedium),
                               const SizedBox(height: 4),
@@ -159,101 +245,53 @@ class _LoginPageState extends State<LoginPage> {
                                     : null,
                               ),
                               const SizedBox(height: 12),
-                              Text('Nomor Kontak WhatsApp',
-                                  style: theme.textTheme.labelMedium),
+                              Text('Password', style: theme.textTheme.labelMedium),
                               const SizedBox(height: 4),
                               TextFormField(
-                                controller: _waCtrl,
-                                keyboardType: TextInputType.phone,
+                                controller: _passwordCtrl,
+                                obscureText: _obscurePassword,
                                 textInputAction: TextInputAction.done,
-                                decoration: const InputDecoration(
-                                  hintText: 'Contoh: 081234567890',
-                                  prefixIcon: Icon(Icons.call_outlined, size: 20),
+                                decoration: InputDecoration(
+                                  hintText: 'Masukkan password',
+                                  prefixIcon: const Icon(Icons.lock_outline, size: 20),
+                                  suffixIcon: IconButton(
+                                    onPressed: () => setState(
+                                      () => _obscurePassword = !_obscurePassword,
+                                    ),
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                      size: 20,
+                                    ),
+                                  ),
                                 ),
-                                validator: (v) => (v == null || v.trim().isEmpty)
-                                    ? 'Nomor WhatsApp wajib diisi'
+                                validator: (v) => (v == null || v.isEmpty)
+                                    ? 'Password wajib diisi'
                                     : null,
                               ),
                               const SizedBox(height: 16),
                               ElevatedButton(
-                                onPressed: _submit,
-                                child: const Text('Masuk ke Aplikasi'),
+                                onPressed: _isLoading ? null : _submit,
+                                child: _isLoading
+                                    ? const SizedBox(
+                                        height: 20,
+                                        width: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Text('Masuk ke Aplikasi'),
+                              ),
+                              const SizedBox(height: 8),
+                              TextButton(
+                                onPressed: _openRegister,
+                                child: const Text('Belum punya akun? Daftar'),
                               ),
                             ],
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      'Atau pilih akun cepat',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: UserAccount.quickAccounts.map((acc) {
-                        final isFirst = acc == UserAccount.quickAccounts.first;
-                        return Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              right: isFirst ? 4 : 0,
-                              left: isFirst ? 0 : 4,
-                            ),
-                            child: InkWell(
-                              onTap: () => _fillQuickAccount(acc),
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: scheme.surface,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: scheme.outlineVariant),
-                                ),
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 18,
-                                      backgroundColor: isFirst
-                                          ? scheme.primaryContainer
-                                          : scheme.secondaryContainer,
-                                      foregroundColor: isFirst
-                                          ? scheme.onPrimaryContainer
-                                          : scheme.onSecondaryContainer,
-                                      child: Text(
-                                        acc.initial,
-                                        style: theme.textTheme.titleSmall,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            acc.name,
-                                            style: theme.textTheme.titleSmall,
-                                          ),
-                                          Text(
-                                            acc.nim,
-                                            style: AppTheme.monoStyle.copyWith(
-                                              color: scheme.onSurfaceVariant,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }).toList(),
                     ),
                     const Spacer(),
                     const SizedBox(height: 24),
@@ -270,6 +308,47 @@ class _LoginPageState extends State<LoginPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FirebaseStatusBanner extends StatelessWidget {
+  final bool isReady;
+  final String? error;
+
+  const _FirebaseStatusBanner({required this.isReady, this.error});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = isReady ? scheme.primaryContainer : scheme.tertiaryContainer;
+    final fg = isReady ? scheme.onPrimaryContainer : scheme.onTertiaryContainer;
+    final text = isReady
+        ? 'Firebase Terhubung (Online)'
+        : 'Firebase Tidak Terhubung — Mode Database Lokal Aktif';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isReady ? Icons.cloud_done_outlined : Icons.storage_outlined,
+            size: 18,
+            color: fg,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(color: fg),
+            ),
+          ),
+        ],
       ),
     );
   }

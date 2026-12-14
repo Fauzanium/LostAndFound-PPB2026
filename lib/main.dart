@@ -1,4 +1,7 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'firebase_options.dart';
 import 'models/report_model.dart';
 import 'pages/add_edit_report_page.dart';
 import 'pages/dashboard_page.dart';
@@ -7,12 +10,23 @@ import 'pages/profile_page.dart';
 import 'pages/report_detail_page.dart';
 import 'theme/app_theme.dart';
 
-void main() {
-  runApp(const MyApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  String? firebaseError;
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  } catch (e) {
+    firebaseError = e.toString();
+  }
+  runApp(MyApp(firebaseError: firebaseError));
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+  final String? firebaseError;
+
+  const MyApp({super.key, this.firebaseError});
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -21,7 +35,47 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   bool _isDarkMode = false;
   UserAccount? _activeUser;
-  final List<ItemReport> _reports = [];
+  final List<ItemReport> _reports = [
+    ItemReport(
+      id: 'rep_1',
+      title: 'KTM atas nama Ahmad',
+      category: 'Kartu / Dokumen',
+      location: 'Perpustakaan Pusat',
+      date: DateTime.now().subtract(const Duration(days: 1)),
+      description:
+          'Ditemukan KTM ITS atas nama Ahmad Fathoni di meja baca perpustakaan lantai 2.',
+      status: ReportStatus.ditemukan,
+      reporterName: 'Budi Santoso',
+      reporterNim: '5053251001',
+      reporterWhatsapp: '081234567890',
+    ),
+    ItemReport(
+      id: 'rep_2',
+      title: 'Kunci Motor Honda Vario',
+      category: 'Kunci',
+      location: 'Parkiran Gedung Informatika',
+      date: DateTime.now().subtract(const Duration(hours: 5)),
+      description:
+          'Gantungan kunci bertuliskan Marvel, hilang di area parkir sepeda motor sebelah barat.',
+      status: ReportStatus.hilang,
+      reporterName: 'Siti Rahma',
+      reporterNim: '5053251002',
+      reporterWhatsapp: '089876543210',
+    ),
+    ItemReport(
+      id: 'rep_3',
+      title: 'Botol Minum Hydro Flask',
+      category: 'Aksesoris',
+      location: 'Kantin Utama',
+      date: DateTime.now().subtract(const Duration(days: 2)),
+      description:
+          'Hydro Flask warna hitam ada stiker ITS, tertinggal di kantin meja nomor 4.',
+      status: ReportStatus.selesai,
+      reporterName: 'Dewi Lestari',
+      reporterNim: '5053251003',
+      reporterWhatsapp: '085712345678',
+    ),
+  ];
 
   void _toggleTheme() {
     setState(() {
@@ -35,7 +89,10 @@ class _MyAppState extends State<MyApp> {
     });
   }
 
-  void _handleLogout() {
+  Future<void> _handleLogout() async {
+    if (Firebase.apps.isNotEmpty) {
+      await FirebaseAuth.instance.signOut();
+    }
     setState(() {
       _activeUser = null;
     });
@@ -176,6 +233,7 @@ class _MyAppState extends State<MyApp> {
               onLogin: _handleLogin,
               onToggleTheme: _toggleTheme,
               isDarkMode: _isDarkMode,
+              firebaseError: widget.firebaseError,
             );
           }
           return DashboardPage(
